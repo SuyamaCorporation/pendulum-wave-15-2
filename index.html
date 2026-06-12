@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>振り子の波 15本</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  svg { background:#0b1220; display:block; max-width:100%; height:auto; }
+</style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen">
+<div class="max-w-6xl mx-auto p-4">
+  <header class="mb-4">
+    <h1 class="text-2xl font-bold">振り子の波 15本</h1>
+    <p class="text-sm text-slate-400">各振り子に異なる周期を割り当て、56 秒で全体が同期するパターンを循環</p>
+  </header>
+
+  <div class="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
+    <div class="bg-slate-800 rounded p-2">
+      <svg id="svg" viewBox="0 0 800 600" width="800" height="600"></svg>
+      <div class="flex gap-2 mt-2 flex-wrap items-center">
+        <button id="btnStart" class="px-3 py-1 bg-emerald-600 rounded hover:bg-emerald-500">開始</button>
+        <button id="btnStop" class="px-3 py-1 bg-amber-600 rounded hover:bg-amber-500">停止</button>
+        <button id="btnReset" class="px-3 py-1 bg-slate-600 rounded hover:bg-slate-500">リセット</button>
+        <button id="btnPng" class="px-3 py-1 bg-sky-600 rounded hover:bg-sky-500">PNG書出</button>
+        <span class="ml-auto text-xs text-slate-400">経過: <span id="tLabel">0.0</span>s / 56s</span>
+      </div>
+    </div>
+
+    <aside class="bg-slate-800 rounded p-3 space-y-3 text-sm">
+      <div>
+        <label class="block">速度倍率: <span id="spdLabel">1.00</span>x</label>
+        <input id="spd" type="range" min="0.5" max="2.0" step="0.05" value="1.0" class="w-full" />
+      </div>
+      <div>
+        <label class="block">振幅: <span id="ampLabel">60</span>°</label>
+        <input id="amp" type="range" min="10" max="80" step="2" value="60" class="w-full" />
+      </div>
+      <div>
+        <label class="block">振り子の長さ: <span id="lenLabel">340</span>px</label>
+        <input id="len" type="range" min="180" max="500" step="10" value="340" class="w-full" />
+      </div>
+      <div>
+        <label class="block">最小周期 (回/分): <span id="minPLabel">51</span></label>
+        <input id="minP" type="range" min="40" max="60" step="1" value="51" class="w-full" />
+      </div>
+      <div>
+        <label class="block">最大周期 (回/分): <span id="maxPLabel">65</span></label>
+        <input id="maxP" type="range" min="60" max="80" step="1" value="65" class="w-full" />
+      </div>
+      <div>
+        <label class="block">色相 開始: <span id="hueLabel">200</span>°</label>
+        <input id="hue" type="range" min="0" max="360" step="5" value="200" class="w-full" />
+      </div>
+      <div>
+        <label class="block">色相 幅: <span id="hueWLabel">200</span>°</label>
+        <input id="hueW" type="range" min="0" max="360" step="10" value="200" class="w-full" />
+      </div>
+      <div class="text-xs text-slate-400 border-t border-slate-700 pt-2">
+        <div class="font-bold text-slate-200 mb-1">パターン</div>
+        <div>0s 直線 → 14s S字 → 28s 分散 → 42s S字逆相 → 56s 再収束</div>
+        <div class="mt-1">基本: 51-65 回/分（線形配置） / 全体同期周期 = 60 秒（最小公倍数近似）</div>
+      </div>
+    </aside>
+  </div>
+
+  <p class="text-xs text-slate-500 mt-4">ローカル保存のみ・外部送信なし</p>
+</div>
+
+<script>
+(() => {
+  const svg = document.getElementById("svg");
+  const N = 15;
+  const W = 800, H = 600;
+  const PIVOT_Y = 80;
+  const PIVOT_X0 = 100, PIVOT_X1 = 700;
+
+  let cfg = {
+    spd: 1.0, amp: 60, len: 340,
+    minP: 51, maxP: 65,
+    hue: 200, hueW: 200
+  };
+
+  let running = false;
+  let t0 = 0;
+  let tAccum = 0;
+  let rafId = null;
+
+  // svg 要素生成
+  let strings = [], bobs = [];
+  function buildSvg() {
+    svg.innerHTML = "";
+    // ピボット用横棒
+    const bar = document.createElementNS("http://www.w3.org/2000/svg","line");
+    bar.setAttribute("x1", PIVOT_X0); bar.setAttribute("y1", PIVOT_Y);
+    bar.setAttribute("x2", PIVOT_X1); bar.setAttribute("y2", PIVOT_Y);
+    bar.setAttribute("stroke", "#64748b");
+    bar.setAttribute("stroke-width", 3);
+    svg.appendChild(bar);
+
+    strings = []; bobs = [];
+    for (let i = 0; i < N; i++) {
+      const px = PIVOT_X0 + ((PIVOT_X1 - PIVOT_X0) * i) / (N - 1);
+      const line = document.createElementNS("http://www.w3.org/2000/svg","line");
+      line.setAttribute("x1", px); line.setAttribute("y1", PIVOT_Y);
+      line.setAttribute("stroke", "#cbd5e1");
+      line.setAttribute("stroke-width", 1);
+      svg.appendChild(line);
+
+      const bob = document.createElementNS("http://www.w3.org/2000/svg","circle");
+      bob.setAttribute("cx", px); bob.setAttribute("cy", PIVOT_Y + cfg.len);
+      bob.setAttribute("r", 10);
+      svg.appendChild(bob);
+
+      strings.push(line); bobs.push(bob);
+    }
+  }
+
+  function update(t) {
+    // t: 秒
+    document.getElementById("tLabel").textContent = (t % 60).toFixed(1);
+    for (let i = 0; i < N; i++) {
+      // i 番目の周期: minP-maxP の線形補間（回/分）
+      const cyclesPerMin = cfg.minP + ((cfg.maxP - cfg.minP) * i) / (N - 1);
+      const omega = (cyclesPerMin * 2 * Math.PI) / 60; // rad/s
+      const ampRad = (cfg.amp * Math.PI) / 180;
+      const angle = ampRad * Math.cos(omega * t);
+
+      const px = PIVOT_X0 + ((PIVOT_X1 - PIVOT_X0) * i) / (N - 1);
+      const bx = px + Math.sin(angle) * cfg.len;
+      const by = PIVOT_Y + Math.cos(angle) * cfg.len;
+
+      strings[i].setAttribute("x1", px);
+      strings[i].setAttribute("y1", PIVOT_Y);
+      strings[i].setAttribute("x2", bx);
+      strings[i].setAttribute("y2", by);
+
+      const h = (cfg.hue + (cfg.hueW * i) / (N - 1)) % 360;
+      bobs[i].setAttribute("cx", bx);
+      bobs[i].setAttribute("cy", by);
+      bobs[i].setAttribute("fill", `hsl(${h},80%,60%)`);
+    }
+  }
+
+  function loop(now) {
+    if (!running) return;
+    const dt = (now - t0) / 1000;
+    t0 = now;
+    tAccum += dt * cfg.spd;
+    update(tAccum);
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    t0 = performance.now();
+    rafId = requestAnimationFrame(loop);
+  }
+  function stop() {
+    running = false;
+    if (rafId) cancelAnimationFrame(rafId);
+  }
+  function reset() {
+    tAccum = 0;
+    update(0);
+  }
+
+  function bindSlider(id, key, fmt, onChange) {
+    const el = document.getElementById(id);
+    el.addEventListener("input", () => {
+      cfg[key] = parseFloat(el.value);
+      document.getElementById(id + "Label").textContent = fmt(cfg[key]);
+      if (onChange) onChange();
+    });
+  }
+  bindSlider("spd","spd",v=>v.toFixed(2));
+  bindSlider("amp","amp",v=>v|0);
+  bindSlider("len","len",v=>v|0, ()=>buildSvg());
+  bindSlider("minP","minP",v=>v|0);
+  bindSlider("maxP","maxP",v=>v|0);
+  bindSlider("hue","hue",v=>v|0);
+  bindSlider("hueW","hueW",v=>v|0);
+
+  document.getElementById("btnStart").addEventListener("click", start);
+  document.getElementById("btnStop").addEventListener("click", stop);
+  document.getElementById("btnReset").addEventListener("click", reset);
+  document.getElementById("btnPng").addEventListener("click", () => {
+    // SVG を PNG 化（一旦 canvas に描画）
+    const xml = new XMLSerializer().serializeToString(svg);
+    const svg64 = btoa(unescape(encodeURIComponent(xml)));
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = W; c.height = H;
+      const cx = c.getContext("2d");
+      cx.fillStyle = "#0b1220"; cx.fillRect(0,0,W,H);
+      cx.drawImage(img, 0, 0);
+      const a = document.createElement("a");
+      a.download = "pendulum_" + Date.now() + ".png";
+      a.href = c.toDataURL("image/png");
+      a.click();
+    };
+    img.src = "data:image/svg+xml;base64," + svg64;
+  });
+
+  buildSvg();
+  update(0);
+  start();
+})();
+</script>
+</body>
+</html>
